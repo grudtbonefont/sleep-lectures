@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "updated": "2026-12-13T21:04:55+00:00",
+  "subjects": [
+    {
+      "id": "informacionnye-sistemy",
+      "name": "Информационные системы"
+    }
+  ],
+  "lectures": [
+    {
+      "id": "chto-takoe-informacionnaya-sistema",
+      "title": "Что такое информационная система",
+      "subject": "Информационные системы",
+      "subject_id": "informacionnye-sistemy",
+      "duration_ms": 105936,
+      "audio": "informacionnye-sistemy/chto-takoe-informacionnaya-sistema/audio.mp3",
+      "text": "informacionnye-sistemy/chto-takoe-informacionnaya-sistema/text.txt",
+      "timings": "informacionnye-sistemy/chto-takoe-informacionnaya-sistema/timings.json",
+      "size_bytes": 860216,
+      "hash": "99116524cc8251489e08ec62f75840859fe72599",
+      "updated": "2026-12-14"
+    }
+  ]
+}
