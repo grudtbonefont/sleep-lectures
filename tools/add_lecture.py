@@ -9,7 +9,7 @@
 
 Скрипт:
   1. делит текст на сегменты (заголовки тем и предложения);
-  2. озвучивает каждый сегмент голосом edge-tts (en-US-AndrewMultilingualNeural);
+  2. озвучивает каждый сегмент голосом edge-tts (ru-RU-DmitryNeural);
   3. склеивает сегменты, вставляя паузы (константы ниже);
   4. сохраняет lectures/<предмет>/<id>/audio.mp3, text.txt, timings.json;
   5. обновляет lectures/index.json.
@@ -29,7 +29,7 @@ import tempfile
 import edge_tts
 
 # ---------------------------------------------------------------- настройки
-VOICE = "en-US-AndrewMultilingualNeural"   # говорит по-русски
+VOICE = "ru-RU-DmitryNeural"   # говорит по-русски
 RATE = "-5%"                               # чуть медленнее обычного (для сна)
 PITCH = "+0Hz"
 
