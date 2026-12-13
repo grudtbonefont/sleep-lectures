@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13T23:04:25+00:00",
+  "updated": "2026-12-13T23:25:46+00:00",
   "subjects": [
     {
       "id": "informacionnye-sistemy",
@@ -49,6 +49,19 @@
       "timings": "mdk-06-02-tehpodderzhka-is/lekciya-6-sohranenie-i-vosstanovlenie-informacii/timings.json",
       "size_bytes": 7640085,
       "hash": "afa612f8172eb30324a565facb66ce58a326d90b",
+      "updated": "2026-12-14"
+    },
+    {
+      "id": "lekciya-7-sohranenie-i-otkat-rabochih-versiy-sistemy",
+      "title": "Лекция 7. Сохранение и откат рабочих версий системы",
+      "subject": "МДК.06.02 Техподдержка ИС",
+      "subject_id": "mdk-06-02-tehpodderzhka-is",
+      "duration_ms": 465136,
+      "audio": "mdk-06-02-tehpodderzhka-is/lekciya-7-sohranenie-i-otkat-rabochih-versiy-sistemy/audio.mp3",
+      "text": "mdk-06-02-tehpodderzhka-is/lekciya-7-sohranenie-i-otkat-rabochih-versiy-sistemy/text.txt",
+      "timings": "mdk-06-02-tehpodderzhka-is/lekciya-7-sohranenie-i-otkat-rabochih-versiy-sistemy/timings.json",
+      "size_bytes": 3772814,
+      "hash": "31f87d03c3615620896703c6ad51733691416812",
       "updated": "2026-12-14"
     }
   ]

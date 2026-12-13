@@ -189,6 +189,10 @@ SPEECH_REPLACEMENTS = [
     (re.compile(r"(?<![А-Яа-яЁё\w])ИБП(?![А-Яа-яЁё\w])"), "и бэ пэ"),
     (re.compile(r"(?<=\w)/(?=\w)"), " "),   # «Backup/Restore», «и/или» — слэш не читается
     (re.compile(r"(?<=\w)_(?=\w)"), " "),   # «BODY_LOG» -> «BODY LOG»
+    (re.compile(r"(?<!\w)/(?=\w)"), ""),    # «/etc» -> «etc» (слэш в начале пути не читается)
+    (re.compile(r"\\"), " "),              # «C:\ProgramData» -> «C ProgramData»
+    (re.compile(r"(?<=[A-Za-z]):(?=\\)"), ""),  # «C: ProgramData» -> «C ProgramData»
+    (re.compile(r"(?<!\w)5xx(?!\w)"), "пятьсот икс"),  # «ошибки 5xx»
 ]
 
 
