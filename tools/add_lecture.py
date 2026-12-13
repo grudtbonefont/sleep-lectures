@@ -181,6 +181,14 @@ def silence(ms):
 SPEECH_REPLACEMENTS = [
     (re.compile(r"&"), "и"),          # «Backup & Replication» -> «Backup и Replication»
     (re.compile(r"•"), ""),           # маркер списка не читается
+    # Аббревиатуры: Дмитрий читает их как слова («субд», «ип»…) — произносим по буквам
+    (re.compile(r"(?<![А-Яа-яЁё\w])СУБД(?![А-Яа-яЁё\w])"), "эс у бэ дэ"),
+    (re.compile(r"(?<![А-Яа-яЁё\w])БД(?![А-Яа-яЁё\w])"), "бэ дэ"),
+    (re.compile(r"(?<![А-Яа-яЁё\w])ИС(?![А-Яа-яЁё\w])"), "и эс"),
+    (re.compile(r"(?<![А-Яа-яЁё\w])ОС(?![А-Яа-яЁё\w])"), "о эс"),
+    (re.compile(r"(?<![А-Яа-яЁё\w])ИБП(?![А-Яа-яЁё\w])"), "и бэ пэ"),
+    (re.compile(r"(?<=\w)/(?=\w)"), " "),   # «Backup/Restore», «и/или» — слэш не читается
+    (re.compile(r"(?<=\w)_(?=\w)"), " "),   # «BODY_LOG» -> «BODY LOG»
 ]
 
 
@@ -252,15 +260,15 @@ async def build(text, segments, workdir):
             pcm += silence(PAUSE_BEFORE_TOPIC_MS)
         offset_ms = len(pcm) / 2 / SAMPLE_RATE * 1000.0
         mp3 = os.path.join(workdir, "seg%04d.mp3" % i)
-        for attempt in range(4):
+        for attempt in range(10):
             try:
                 words = await synth(spoken, mp3)
                 break
             except Exception as e:  # сетевые ошибки
-                if attempt == 3:
+                if attempt == 9:
                     raise
                 print("  повтор из-за ошибки:", e, file=sys.stderr)
-                await asyncio.sleep(2 + attempt * 3)
+                await asyncio.sleep(min(60, 5 * (attempt + 1)))
         audio = decode_pcm(mp3)
         pcm += audio
         seg_dur = len(audio) / 2 / SAMPLE_RATE * 1000.0
