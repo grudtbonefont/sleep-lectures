@@ -1,10 +1,14 @@
 {
   "version": 1,
-  "updated": "2026-12-13T21:33:58+00:00",
+  "updated": "2026-12-13T22:01:58+00:00",
   "subjects": [
     {
       "id": "informacionnye-sistemy",
       "name": "Информационные системы"
+    },
+    {
+      "id": "mdk-06-02-tehpodderzhka-is",
+      "name": "МДК.06.02 Техподдержка ИС"
     }
   ],
   "lectures": [
@@ -19,6 +23,19 @@
       "timings": "informacionnye-sistemy/chto-takoe-informacionnaya-sistema/timings.json",
       "size_bytes": 833504,
       "hash": "3df7140ffa52af334541c4529e9a232e4cf05851",
+      "updated": "2026-12-14"
+    },
+    {
+      "id": "lekciya-5-sistema-rezervnogo-kopirovaniya",
+      "title": "Лекция 5. Система резервного копирования",
+      "subject": "МДК.06.02 Техподдержка ИС",
+      "subject_id": "mdk-06-02-tehpodderzhka-is",
+      "duration_ms": 364676,
+      "audio": "mdk-06-02-tehpodderzhka-is/lekciya-5-sistema-rezervnogo-kopirovaniya/audio.mp3",
+      "text": "mdk-06-02-tehpodderzhka-is/lekciya-5-sistema-rezervnogo-kopirovaniya/text.txt",
+      "timings": "mdk-06-02-tehpodderzhka-is/lekciya-5-sistema-rezervnogo-kopirovaniya/timings.json",
+      "size_bytes": 2957814,
+      "hash": "d99afd5c141ef5d2effc51e6cc49c1f729a0eb89",
       "updated": "2026-12-14"
     }
   ]

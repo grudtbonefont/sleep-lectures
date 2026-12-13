@@ -125,7 +125,7 @@ class PlaybackService : MediaSessionService() {
                     .authority(packageName).path(res.toString()).build()
             }
             id.startsWith("q|") -> {
-                val key = id.split("|", limit = 3)[2]
+                val key = id.split("|").drop(2).take(2).joinToString("|")
                 Uri.fromFile(File(filesDir, "lectures/$key/audio.mp3"))
             }
             else -> item.localConfiguration?.uri ?: return item

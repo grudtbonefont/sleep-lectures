@@ -80,6 +80,9 @@ def parse_text(raw):
             out_lines.append("")
             kinds.append("blank")
             continue
+        bullet = re.match(r"^[-*•–—]\s+", st)
+        if bullet and not st.startswith("#"):
+            st = "• " + st[bullet.end():].strip()
         nxt_blank = (i + 1 >= len(lines)) or (not lines[i + 1].strip())
         is_heading = False
         if st.startswith("#"):
@@ -98,6 +101,7 @@ def parse_text(raw):
     line_info = []  # (kind, start, end)
     pos = 0
     prev_blank = True
+    prev_list = False
     for st, kind in zip(out_lines, kinds):
         if kind == "blank":
             if prev_blank:
@@ -106,10 +110,16 @@ def parse_text(raw):
             pos += 1
             prev_blank = True
             continue
+        is_list = kind == "text" and bool(re.match(r"^(•\s|\d{1,3}[.)]\s)", st))
+        # каждый пункт списка — отдельный абзац
+        if (is_list or prev_list) and not prev_blank:
+            text_parts.append("\n")
+            pos += 1
         text_parts.append(st + "\n")
         line_info.append((kind, pos, pos + len(st)))
         pos += len(st) + 1
         prev_blank = False
+        prev_list = is_list
     text = "".join(text_parts).rstrip("\n") + "\n"
 
     segments = []
@@ -119,14 +129,23 @@ def parse_text(raw):
             continue
         # абзац заканчивается, если следующая строка — пустая или заголовок
         line = text[s:e]
+        bounds = []
         for m in re.finditer(r"[^.!?…]+(?:[.!?…]+[»\")]*|$)", line):
             seg = m.group(0)
             if not seg.strip():
                 continue
             lead = len(seg) - len(seg.lstrip())
             trail = len(seg) - len(seg.rstrip())
-            segments.append({"kind": "sentence", "char_start": s + m.start() + lead,
-                             "char_end": s + m.end() - trail})
+            bounds.append([s + m.start() + lead, s + m.end() - trail])
+        # «1. Агенты…» — номер пункта не отделяем от текста пункта
+        merged = []
+        for b in bounds:
+            if merged and re.fullmatch(r"(•\s*)?\d{1,3}[.)]", text[merged[-1][0]:merged[-1][1]]):
+                merged[-1][1] = b[1]
+            else:
+                merged.append(b)
+        for a_, b_ in merged:
+            segments.append({"kind": "sentence", "char_start": a_, "char_end": b_})
         if segments and segments[-1]["kind"] == "sentence":
             end_of_par = (li + 1 >= len(line_info)) or ("\n\n" in text[e:line_info[li + 1][1]]) \
                 or line_info[li + 1][0] == "heading"
@@ -156,6 +175,45 @@ def decode_pcm(mp3_path):
 
 def silence(ms):
     return b"\x00\x00" * int(SAMPLE_RATE * ms / 1000)
+
+
+# Замены только для озвучки: символ в тексте -> как произнести. Позиции слов пересчитываются на исходный текст.
+SPEECH_REPLACEMENTS = [
+    (re.compile(r"&"), "и"),          # «Backup & Replication» -> «Backup и Replication»
+    (re.compile(r"•"), ""),           # маркер списка не читается
+]
+
+
+def speech_form(seg_text):
+    """Текст для озвучки и список замен (s_start, s_end, d_start, d_end) в координатах обоих текстов."""
+    spans = []
+    for rx, rep in SPEECH_REPLACEMENTS:
+        for m in rx.finditer(seg_text):
+            spans.append((m.start(), m.end(), rep))
+    spans.sort()
+    out, maps, pos, slen = [], [], 0, 0
+    for a_, b_, rep in spans:
+        chunk = seg_text[pos:a_]
+        out.append(chunk)
+        slen += len(chunk)
+        out.append(rep)
+        maps.append((slen, slen + len(rep), a_, b_))
+        slen += len(rep)
+        pos = b_
+    out.append(seg_text[pos:])
+    return "".join(out), maps
+
+
+def to_display(i, maps, is_end=False):
+    """Позиция i из текста озвучки -> позиция в исходном тексте сегмента."""
+    delta = 0
+    for ss, se, a_, b_ in maps:
+        if i < ss or (i == ss and is_end):
+            break
+        if i < se or (i == se and is_end and se > ss):
+            return b_ if is_end else a_
+        delta += (b_ - a_) - (se - ss)
+    return i + delta
 
 
 def map_words(seg_text, base_char, words):
@@ -189,13 +247,14 @@ async def build(text, segments, workdir):
     total = len(segments)
     for i, seg in enumerate(segments):
         seg_text = text[seg["char_start"]:seg["char_end"]]
+        spoken, smaps = speech_form(seg_text)
         if seg["kind"] == "heading" and i > 0:
             pcm += silence(PAUSE_BEFORE_TOPIC_MS)
         offset_ms = len(pcm) / 2 / SAMPLE_RATE * 1000.0
         mp3 = os.path.join(workdir, "seg%04d.mp3" % i)
         for attempt in range(4):
             try:
-                words = await synth(seg_text, mp3)
+                words = await synth(spoken, mp3)
                 break
             except Exception as e:  # сетевые ошибки
                 if attempt == 3:
@@ -205,10 +264,18 @@ async def build(text, segments, workdir):
         audio = decode_pcm(mp3)
         pcm += audio
         seg_dur = len(audio) / 2 / SAMPLE_RATE * 1000.0
-        for w in map_words(seg_text, seg["char_start"], words):
+        for w in map_words(spoken, 0, words):
+            ds = seg["char_start"] + to_display(w[2], smaps)
+            de = seg["char_start"] + to_display(w[3], smaps, True)
+            while ds < de and text[ds].isspace():
+                ds += 1
+            while de > ds and text[de - 1].isspace():
+                de -= 1
+            if de <= ds:
+                continue
             words_out.append({"start_ms": int(round(offset_ms + w[0])),
                               "end_ms": int(round(offset_ms + w[1])),
-                              "char_start": w[2], "char_end": w[3]})
+                              "char_start": ds, "char_end": de})
         segs_out.append({"kind": seg["kind"], "start_ms": int(round(offset_ms)),
                          "end_ms": int(round(offset_ms + seg_dur)),
                          "char_start": seg["char_start"], "char_end": seg["char_end"]})

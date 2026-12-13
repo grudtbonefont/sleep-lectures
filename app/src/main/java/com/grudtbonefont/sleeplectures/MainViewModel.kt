@@ -71,7 +71,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun mediaItem(e: QueueEntry): MediaItem {
         val title = titleOf(e.key)
         return MediaItem.Builder()
-            .setMediaId("q|" + e.uid + "|" + e.key)
+            // версия файла в mediaId: после перекачки лекции элемент считается новым и открывается заново
+            .setMediaId("q|" + e.uid + "|" + e.key + "|" + repo.localVersion(e.key))
             .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(subjectOf(e.key))
                 .setDisplayTitle(title).build())
             .build()
@@ -83,14 +84,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun syncPlayer(restore: Boolean) {
         val c = controller ?: return
+        val items = queue.value.map { mediaItem(it) }
         val have = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }
-        val want = queue.value.map { "q|" + it.uid + "|" + it.key }
+        val want = items.map { it.mediaId }
         if (have == want) return
         if (want.isEmpty()) { c.stop(); c.clearMediaItems(); return }
         val idx = if (restore) prefs.queueIndex.coerceIn(0, want.size - 1) else c.currentMediaItemIndex.coerceIn(0, want.size - 1)
-        val pos = if (restore) prefs.queuePosition else 0L
-        c.setMediaItems(queue.value.map { mediaItem(it) }, idx, pos)
-        c.prepare()
+        var pos = if (restore) prefs.queuePosition else c.currentPosition
+        // если сменилась версия файла текущей лекции (новая озвучка) — начинаем её сначала
+        if (!restore && have.getOrNull(idx) != want.getOrNull(idx)) pos = 0L
+        val wasIdle = c.playbackState == Player.STATE_IDLE
+        c.setMediaItems(items, idx, pos)
+        if (!wasIdle || restore) c.prepare()
+    }
+
+    /** После скачивания новых версий лекций пересобираем очередь в плеере, чтобы открылись новые файлы. */
+    private fun reloadUpdated(keys: Set<String>) {
+        if (keys.isEmpty()) return
+        for (k in keys) if (content.value?.key == k) content.value = null
+        val k = content.value?.key ?: player.value.currentKey
+        if (k != null && k in keys) {
+            loadingKey = null
+            viewModelScope.launch {
+                val c = withContext(Dispatchers.IO) { repo.loadContent(k) }
+                content.value = c ?: LectureContent(k, "", Timings(0, emptyList(), emptyList()))
+            }
+        }
+        if (queue.value.any { it.key in keys }) syncPlayer(restore = false)
     }
 
     private suspend fun pollLoop() {
@@ -98,7 +118,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val c = controller
             if (c != null) {
                 val idx = c.currentMediaItemIndex
-                val key = c.currentMediaItem?.mediaId?.split("|", limit = 3)?.getOrNull(2)
+                val key = c.currentMediaItem?.mediaId?.split("|")?.getOrNull(2)
                 val ui = PlayerUi(
                     connected = true,
                     playing = c.isPlaying,
@@ -146,6 +166,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val idx = repo.fetchIndex()
                 index.value = idx
                 expanded.value = expanded.value + idx.subjects.map { it.id }
+                val before = idx.lectures.associate { it.key to repo.localVersion(it.key) }
                 val todo = idx.lectures.filter { repo.needsUpdate(it) }
                 val total = todo.sumOf { it.sizeBytes }.coerceAtLeast(1)
                 var done = 0L
@@ -158,6 +179,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     downloadVersion.value++
                     if (content.value?.key == l.key) loadContent(l.key)
                 }
+                reloadUpdated(idx.lectures.filter { before[it.key] != repo.localVersion(it.key) }.map { it.key }.toSet())
                 update.value = UpdateUi(false, 1f, "", if (todo.isEmpty()) "Всё актуально" else "Скачано лекций: " + todo.size)
             } catch (e: Exception) {
                 update.value = UpdateUi(false, 0f, "", "Ошибка загрузки: " + (e.message ?: e.javaClass.simpleName) +
@@ -173,7 +195,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val label = "Скачивание: " + l.title
             update.value = UpdateUi(true, 0f, label)
             try {
+                val before = repo.localVersion(l.key)
                 repo.download(l) { n -> update.value = UpdateUi(true, (n.toFloat() / l.sizeBytes.coerceAtLeast(1)).coerceAtMost(1f), label) }
+                if (before != repo.localVersion(l.key)) reloadUpdated(setOf(l.key))
                 update.value = UpdateUi(false, 1f, "", "Скачано: " + l.title)
             } catch (e: Exception) {
                 update.value = UpdateUi(false, 0f, "", "Ошибка: " + (e.message ?: ""))
