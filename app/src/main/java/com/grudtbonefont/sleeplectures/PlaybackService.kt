@@ -1,12 +1,21 @@
 package com.grudtbonefont.sleeplectures
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.widget.Toast
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -22,14 +31,49 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
 
+/**
+ * Плеер, который игнорирует паузу/остановку «снаружи» (наушники Bluetooth, система, чужие контроллеры).
+ * Пауза и Стоп из самого приложения идут через команды ACTION_PAUSE / ACTION_STOP и разрешены.
+ */
+class GuardedPlayer(player: Player) : ForwardingPlayer(player) {
+    private var allowPause = false
+
+    private inline fun allowed(block: () -> Unit) {
+        allowPause = true
+        try { block() } finally { allowPause = false }
+    }
+
+    fun userPause() = allowed { super.pause() }
+    fun userStop() = allowed { super.pause(); super.stop() }
+
+    override fun pause() {
+        if (allowPause) super.pause()
+    }
+
+    override fun stop() {
+        if (allowPause) super.stop()
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        if (!playWhenReady && !allowPause) return
+        super.setPlayWhenReady(playWhenReady)
+    }
+}
+
 class PlaybackService : MediaSessionService() {
-    private lateinit var lecturePlayer: ExoPlayer
-    private lateinit var noisePlayer: ExoPlayer
+    private lateinit var lectureExo: ExoPlayer
+    private lateinit var noiseExo: ExoPlayer
+    private lateinit var lecturePlayer: GuardedPlayer
+    private lateinit var noisePlayer: GuardedPlayer
     private lateinit var lectureSession: MediaSession
     private lateinit var noiseSession: MediaSession
-    private var errorsInRow = 0
+    private var lectureRetries = 0
+    private var noiseRetries = 0
+    private val handler = Handler(Looper.getMainLooper())
+    private var noisyReceiver: BroadcastReceiver? = null
 
     private val stopCommand = SessionCommand(ACTION_STOP, Bundle.EMPTY)
+    private val pauseCommand = SessionCommand(ACTION_PAUSE, Bundle.EMPTY)
 
     override fun onCreate() {
         super.onCreate()
@@ -41,34 +85,71 @@ class PlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
-        lecturePlayer = ExoPlayer.Builder(this)
+        lectureExo = ExoPlayer.Builder(this)
             .setAudioAttributes(lectureAttrs, true)
             .setHandleAudioBecomingNoisy(false)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        lecturePlayer = GuardedPlayer(lectureExo)
         lecturePlayer.repeatMode = Player.REPEAT_MODE_ALL
         lecturePlayer.setPlaybackSpeed(prefs.speed)
         lecturePlayer.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                // Пропускаем битый файл и идём дальше по очереди
-                errorsInRow++
-                if (errorsInRow < lecturePlayer.mediaItemCount.coerceAtLeast(1) && lecturePlayer.mediaItemCount > 1) {
-                    lecturePlayer.seekToNextMediaItem()
-                    lecturePlayer.prepare()
-                    lecturePlayer.play()
+                // Не перескакиваем на другую лекцию: показываем ошибку и пробуем продолжить этот же файл
+                val path = lecturePlayer.currentMediaItem?.localConfiguration?.uri?.path
+                val missing = path != null && !File(path).exists()
+                showError(
+                    if (missing) "Файл лекции не найден. Скачайте лекцию заново в библиотеке."
+                    else "Ошибка воспроизведения: " + error.errorCodeName
+                )
+                if (!missing && lectureRetries < 3 && lecturePlayer.playWhenReady) {
+                    lectureRetries++
+                    handler.postDelayed({
+                        if (lecturePlayer.playbackState == Player.STATE_IDLE && lecturePlayer.mediaItemCount > 0) {
+                            lecturePlayer.prepare()
+                            lecturePlayer.play()
+                        }
+                    }, 1000)
                 }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) errorsInRow = 0
+                if (isPlaying) lectureRetries = 0
             }
         })
 
-        noisePlayer = ExoPlayer.Builder(this)
+        noiseExo = ExoPlayer.Builder(this)
             .setAudioAttributes(lectureAttrs, false) // шум не забирает аудиофокус у лекции
+            .setHandleAudioBecomingNoisy(false)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        noisePlayer = GuardedPlayer(noiseExo)
         noisePlayer.repeatMode = Player.REPEAT_MODE_ONE
         noisePlayer.volume = prefs.noiseVolume
+        noisePlayer.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                showError("Ошибка фонового шума: " + error.errorCodeName)
+                if (noiseRetries < 3 && noisePlayer.playWhenReady) {
+                    noiseRetries++
+                    handler.postDelayed({
+                        if (noisePlayer.playbackState == Player.STATE_IDLE && noisePlayer.mediaItemCount > 0) {
+                            noisePlayer.prepare()
+                            noisePlayer.play()
+                        }
+                    }, 1000)
+                }
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) noiseRetries = 0
+            }
+        })
+
+        // Подключение/отключение наушников: продолжаем играть (приложение для сна).
+        noisyReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) handler.postDelayed({ resumeIfIntended() }, 300)
+            }
+        }
+        registerReceiver(noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
 
         val pi = PendingIntent.getActivity(
             this, 0,
@@ -96,6 +177,19 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
+    private fun showError(msg: String) {
+        handler.post { Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show() }
+    }
+
+    /** Если плеер должен играть, но оказался на паузе/остановлен не пользователем — продолжаем. */
+    private fun resumeIfIntended() {
+        for (p in listOf(lecturePlayer, noisePlayer)) {
+            if (p.mediaItemCount == 0) continue
+            if (p.playbackState == Player.STATE_IDLE && p.playWhenReady) p.prepare()
+            if (p.playWhenReady && !p.isPlaying && p.playbackState != Player.STATE_ENDED) p.play()
+        }
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession =
         if (controllerInfo.connectionHints.getBoolean(HINT_NOISE, false)) noiseSession else lectureSession
 
@@ -105,6 +199,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        noisyReceiver?.let { runCatching { unregisterReceiver(it) } }
         lectureSession.release()
         noiseSession.release()
         lecturePlayer.release()
@@ -125,7 +221,8 @@ class PlaybackService : MediaSessionService() {
                     .authority(packageName).path(res.toString()).build()
             }
             id.startsWith("q|") -> {
-                val key = id.split("|").drop(2).take(2).joinToString("|")
+                // mediaId = "q|uid|subject/lecture|версия"; ключ — только третья часть
+                val key = id.split("|").getOrNull(2) ?: return item
                 Uri.fromFile(File(filesDir, "lectures/$key/audio.mp3"))
             }
             else -> item.localConfiguration?.uri ?: return item
@@ -135,7 +232,8 @@ class PlaybackService : MediaSessionService() {
 
     private inner class Callback : MediaSession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            val cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(stopCommand).build()
+            val cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                .add(stopCommand).add(pauseCommand).build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(cmds)
                 .build()
@@ -145,11 +243,37 @@ class PlaybackService : MediaSessionService() {
             session: MediaSession, controller: MediaSession.ControllerInfo,
             customCommand: SessionCommand, args: Bundle
         ): ListenableFuture<SessionResult> {
-            if (customCommand.customAction == ACTION_STOP) {
-                session.player.pause()
-                session.player.stop()
+            val p = session.player as? GuardedPlayer
+            when (customCommand.customAction) {
+                ACTION_STOP -> p?.userStop()
+                ACTION_PAUSE -> p?.userPause()
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        /** Команды паузы/остановки от наушников (Bluetooth/AVRCP) и системы игнорируем: играет до «Стоп». */
+        override fun onPlayerCommandRequest(
+            session: MediaSession, controller: MediaSession.ControllerInfo, playerCommand: Int
+        ): Int {
+            if ((playerCommand == Player.COMMAND_PLAY_PAUSE || playerCommand == Player.COMMAND_STOP) &&
+                controller.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION &&
+                controller.packageName != packageName
+            ) return SessionResult.RESULT_INFO_SKIPPED
+            return super.onPlayerCommandRequest(session, controller, playerCommand)
+        }
+
+        override fun onMediaButtonEvent(
+            session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent
+        ): Boolean {
+            @Suppress("DEPRECATION")
+            val ke = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return false
+            val p = session.player
+            return when (ke.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> true
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK ->
+                    p.playWhenReady && p.playbackState != Player.STATE_IDLE
+                else -> false
+            }
         }
 
         override fun onAddMediaItems(
@@ -160,6 +284,7 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val ACTION_STOP = "sleeplectures.STOP"
+        const val ACTION_PAUSE = "sleeplectures.PAUSE"
         const val HINT_NOISE = "noise"
     }
 }

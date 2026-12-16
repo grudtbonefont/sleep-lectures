@@ -10,6 +10,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +89,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val have = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }
         val want = items.map { it.mediaId }
         if (have == want) return
-        if (want.isEmpty()) { c.stop(); c.clearMediaItems(); return }
+        if (want.isEmpty()) { stopCmd(c); c.clearMediaItems(); return }
         val idx = if (restore) prefs.queueIndex.coerceIn(0, want.size - 1) else c.currentMediaItemIndex.coerceIn(0, want.size - 1)
         var pos = if (restore) prefs.queuePosition else c.currentPosition
         // если сменилась версия файла текущей лекции (новая озвучка) — начинаем её сначала
@@ -248,7 +249,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearQueue() {
         queue.value = emptyList()
         saveQueue()
-        controller?.let { it.stop(); it.clearMediaItems() }
+        controller?.let { stopCmd(it); it.clearMediaItems() }
     }
 
     // ------------------------------------------------ плеер
@@ -267,15 +268,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun playPause() {
         val c = controller ?: return
         if (c.mediaItemCount == 0) return
-        if (c.playWhenReady && c.playbackState != Player.STATE_IDLE) c.pause() else { ensurePrepared(c); c.play() }
+        if (c.playWhenReady && c.playbackState != Player.STATE_IDLE) pauseCmd(c) else { ensurePrepared(c); c.play() }
     }
 
     fun stop() {
         val c = controller ?: return
         prefs.queueIndex = c.currentMediaItemIndex
         prefs.queuePosition = c.currentPosition
-        c.pause()
-        c.stop()
+        stopCmd(c)
+    }
+
+    private fun pauseCmd(c: MediaController) {
+        c.sendCustomCommand(SessionCommand(PlaybackService.ACTION_PAUSE, Bundle.EMPTY), Bundle.EMPTY)
+    }
+
+    private fun stopCmd(c: MediaController) {
+        c.sendCustomCommand(SessionCommand(PlaybackService.ACTION_STOP, Bundle.EMPTY), Bundle.EMPTY)
     }
 
     fun next() { controller?.let { if (it.mediaItemCount > 0) it.seekToNextMediaItem() } }
@@ -318,7 +326,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setNoiseOn(on: Boolean) {
         val n = noiseController ?: return
-        if (on) startNoise(noise.value.type) else { n.pause(); n.stop(); n.clearMediaItems() }
+        if (on) startNoise(noise.value.type) else { stopCmd(n); n.clearMediaItems() }
         noise.value = noise.value.copy(on = on)
     }
 
